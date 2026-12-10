@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fresher Jobs Feed</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#16181d; --muted:#5d6470; --line:#e3e6eb; --accent:#2457d6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { position:sticky; top:0; z-index:1; background:var(--bg); padding:16px 16px 12px; border-bottom:1px solid var(--line); }
+  h1 { font-size:1.25rem; margin:0 0 12px; }
+  .controls { display:flex; flex-direction:column; gap:8px; }
+  input, select { width:100%; font:inherit; padding:12px; border:1px solid var(--line); border-radius:10px; background:#fff; color:var(--ink); }
+  input:focus, select:focus { outline:2px solid var(--accent); outline-offset:1px; }
+  #count { margin:10px 0 0; font-size:.875rem; color:var(--muted); }
+  main { padding:12px 16px 32px; max-width:720px; margin:0 auto; }
+  ul { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+  li { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  li h2 { font-size:1rem; margin:0 0 2px; }
+  .co { color:var(--muted); margin:0 0 8px; }
+  .meta { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; padding:0; }
+  .meta span { font-size:.8rem; background:var(--bg); border:1px solid var(--line); border-radius:999px; padding:2px 10px; }
+  a.apply { display:inline-block; color:#fff; background:var(--accent); text-decoration:none; padding:8px 14px; border-radius:8px; font-size:.9rem; }
+  .empty { text-align:center; color:var(--muted); padding:32px 0; }
+  @media (min-width:640px) {
+    header { padding:20px max(16px, calc((100% - 720px)/2 + 16px)) 14px; }
+    .controls { flex-direction:row; }
+    .controls input { flex:2; } .controls select { flex:1; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fresher Jobs</h1>
+  <div class="controls">
+    <input id="q" type="search" placeholder="Search job title, e.g. analyst" aria-label="Search job title" autocomplete="off">
+    <select id="city" aria-label="Filter by city"><option value="">All cities</option></select>
+  </div>
+  <p id="count" aria-live="polite">Loading…</p>
+</header>
+<main>
+  <ul id="list"></ul>
+</main>
+<script>
+// Same cleaning rules as jobfeed/feed.py (fresher_feed + search), run in the browser.
+const CITY_ALIASES = { "bangalore": "Bengaluru", "gurgaon": "Gurugram", "delhi": "New Delhi", "navi mumbai": "Mumbai" };
+const squash = s => (s || "").split(/\s+/).filter(Boolean).join(" ");
+const norm = s => squash(s).toLowerCase();
+const titleCase = s => s.toLowerCase().replace(/(^|[^a-z])([a-z])/g, (m, p, c) => p + c.toUpperCase());
+function normalizeCity(city) { const c = squash(city); return CITY_ALIASES[c.toLowerCase()] || titleCase(c); }
+function minYears(exp) {
+  const e = (exp || "").toLowerCase();
+  if (e.includes("fresher") || e.includes("intern")) return 0;
+  const nums = e.match(/\d+/g);
+  return nums ? Math.min(...nums.map(Number)) : null;
+}
+function isFresher(j) { const y = minYears(j.experience); return y !== null && y <= 1; }
+function fresherFeed(jobs) {
+  const seen = new Set(), out = [];
+  for (const j of jobs.filter(isFresher)) {
+    const k = [norm(j.company), norm(j.title), normalizeCity(j.city).toLowerCase()].join("|");
+    if (!seen.has(k)) { seen.add(k); out.push({ ...j, city: normalizeCity(j.city) }); }
+  }
+  return out.sort((a, b) => (b.posted_on || "").localeCompare(a.posted_on || ""));
+}
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = d => { const t = new Date(d + "T00:00:00"); return isNaN(t) ? d : t.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }); };
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "#";
+
+const $q = document.getElementById("q"), $city = document.getElementById("city"),
+      $list = document.getElementById("list"), $count = document.getElementById("count");
+let FEED = [];
+
+function render() {
+  const q = norm($q.value), city = $city.value;
+  const rows = FEED.filter(j => (!city || j.city === city) && (!q || norm(j.title).includes(q)));
+  $count.textContent = `${rows.length} fresher job${rows.length === 1 ? "" : "s"}`;
+  $list.innerHTML = rows.length ? rows.map(j => `
+    <li>
+      <h2>${esc(j.title)}</h2>
+      <p class="co">${esc(j.company)}</p>
+      <p class="meta"><span>${esc(j.city)}</span><span>${esc(j.experience)}</span><span>Posted ${esc(fmtDate(j.posted_on))}</span></p>
+      <a class="apply" href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">Apply</a>
+    </li>`).join("") : `<li class="empty">No jobs match. Try another city or search.</li>`;
+  const params = new URLSearchParams();
+  if (city) params.set("city", city);
+  if ($q.value.trim()) params.set("q", $q.value.trim());
+  history.replaceState(null, "", params.toString() ? "?" + params : location.pathname);
+}
+
+fetch("data/jobs.json")
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(jobs => {
+    FEED = fresherFeed(jobs);
+    const counts = {};
+    FEED.forEach(j => counts[j.city] = (counts[j.city] || 0) + 1);
+    Object.keys(counts).sort().forEach(c => $city.add(new Option(`${c} (${counts[c]})`, c)));
+    const p = new URLSearchParams(location.search);
+    if (p.get("q")) $q.value = p.get("q");
+    if (p.get("city")) $city.value = normalizeCity(p.get("city"));
+    render();
+  })
+  .catch(() => { $count.textContent = "Could not load jobs. Please refresh."; });
+
+$q.addEventListener("input", render);
+$city.addEventListener("change", render);
+</script>
+</body>
+</html>
